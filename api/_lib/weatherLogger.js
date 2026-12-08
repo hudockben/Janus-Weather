@@ -222,12 +222,16 @@ function classifyCause(status, weather, pattern = null) {
 
 // What the six districts did, taken together (see classifyCause).
 // `day` lists each district as { noSchool, status }.
+//   county-wide  no district had school: each was on a listed day off or
+//                closed outright (MLK Day with three districts listed off
+//                and the other three showing "Closed")
+//   isolated     one district disrupted while the others had school as usual
 function closurePattern(day) {
   const inSession = day.filter(d => !d.noSchool);
   const disrupted = inSession.filter(d => d.status && d.status !== 'open');
   const open = inSession.filter(d => d.status === 'open');
 
-  if (inSession.length >= 4 && disrupted.length === inSession.length &&
+  if (inSession.length > 0 && disrupted.length === inSession.length &&
       disrupted.every(d => isFullClosure(d.status))) {
     return 'county-wide';
   }

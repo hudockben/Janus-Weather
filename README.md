@@ -56,13 +56,13 @@ outside evidence, never because the forecast expected nothing:
 
 - the morning low at the county airport was 45 F or more; or
 - NWS had no winter alert for any part of the county, the morning low was 37 F
-  or more, and either every district closed outright (a day off missing from
-  the calendar) or one district alone was disrupted while the others were open
-  (a local problem); or
-- NWS had no winter alert for any part of the county, every district closed
-  outright, and the night at the airport was clear and dry with the wind chill
-  above zero. The airport's gauge does not register snow, so "clear" is judged
-  by visibility, which falling snow always cuts.
+  or more, and either no district had school (each closed outright or was on
+  a listed day off: a day off missing from the calendar) or one district alone
+  was disrupted while the others were open (a local problem); or
+- NWS had no winter alert for any part of the county, no district had school,
+  and the night at the airport was clear and dry with the wind chill above
+  zero. The airport's gauge does not register snow, so "clear" is judged by
+  visibility, which falling snow always cuts.
 
 Anything else is scored. Days left out this way are printed in the workflow log
 and shown under the self-audit on the site, so the call can be checked. The

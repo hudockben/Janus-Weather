@@ -159,6 +159,9 @@ test('what the districts did together: all closed, one alone, or neither', () =>
   const inService = { status: null, noSchool: 'Teacher inservice day' };
   assert.equal(closurePattern([inService, ...day(['closed', 'closed', 'closed', 'closed', 'closed'])]), 'county-wide');
   assert.equal(closurePattern([inService, ...day(['closed', 'open', 'open', 'open', 'open'])]), 'isolated');
+  // MLK Day with three districts listed off and the other three showing Closed: no one had school
+  assert.equal(closurePattern([inService, inService, inService, ...day(['closed', 'closed', 'closed'])]), 'county-wide');
+  assert.equal(closurePattern([inService, inService, inService, ...day(['closed', 'closed', 'delay'])]), null);
 });
 
 test('a storm the forecast missed is scored as a miss, not waved away as non-weather', async () => {
