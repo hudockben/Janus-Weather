@@ -130,6 +130,11 @@ const ALERT_TIMING = {
   'overnight': { factor: 0.5, label: 'ends overnight before buses run' }
 };
 
+// An alert NWS cancelled (the storm fizzled, or ended early) only says
+// something about the morning if it was in force for a real part of the night
+// and morning before it was called off.
+const CANCELLED_MIN_IN_FORCE_MS = 3 * HOUR;
+
 function classifyAlert(eventName) {
   return ALERT_CATALOG.find(entry => entry.pattern.test(eventName || '')) || null;
 }
@@ -154,6 +159,11 @@ function selectAlerts(alerts, windows, zones) {
     const parsedEnd = Date.parse(alert.ends || alert.expires);
     const start = Number.isFinite(parsedStart) ? parsedStart : -Infinity;
     const end = Number.isFinite(parsedEnd) ? parsedEnd : Infinity;
+
+    if (alert.cancelled &&
+        overlapMs(start, end, [windows.lateEvening[0], windows.afterBuses[1]]) < CANCELLED_MIN_IN_FORCE_MS) {
+      continue;
+    }
 
     let timing = null;
     if (overlapMs(start, end, windows.busTime) > 0) timing = 'bus-time';

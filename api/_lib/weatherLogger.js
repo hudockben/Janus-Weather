@@ -563,8 +563,10 @@ async function logWeatherData(options = {}) {
           if (existing.obs && morningObs && (morningIsComplete || existing.obs === 'forecast')) {
             const feelsLike = morningObs.minWindChillF ?? morningObs.minTempF;
             const obs = morningIsComplete ? undefined : 'partial';
-            if (existing.temperature !== morningObs.minTempF || existing.feelsLike !== feelsLike) {
+            if (existing.temperature !== morningObs.minTempF) {
               changes.push(`morning low ${existing.temperature}F -> ${morningObs.minTempF}F`);
+            } else if (existing.feelsLike !== feelsLike) {
+              changes.push(`morning wind chill ${existing.feelsLike}F -> ${feelsLike}F`);
             } else if (existing.obs !== obs) {
               // Same numbers, but they are no longer provisional
               changes.push(obs ? 'morning low now from the station' : 'morning record complete');

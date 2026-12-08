@@ -354,6 +354,19 @@ test('a cancelled advisory does not come back at its original end time', () => {
   assert.deepEqual(never.alerts, []);
 });
 
+test('an alert cancelled soon after the evening began says nothing about the morning', () => {
+  const at = (alertTimeline, now = '2030-01-15T11:30:00Z') =>
+    labels(buildFeatures({ targetDate: TARGET, grid: makeGrid(TARGET, { snow: [0, 0, 0, 0], windChill: [25, 25, 25, 25, 25], temperature: [30, 30, 30, 30, 30] }), alerts: [], alertTimeline, now: new Date(now) }));
+
+  // In force from 4 PM, called off at 6:30 PM (Monday): a storm that did not come
+  assert.deepEqual(at([span('Winter Storm Warning', 16, 18.5, ['PAZ077'], true)]), []);
+  assert.deepEqual(at([span('Winter Weather Advisory', 16, 20.5, ['PAZ077'], true)]), []);
+  // In force through the evening and called off at 1 AM: it counts for the hours it ran
+  assert.deepEqual(at([span('Winter Weather Advisory', 16, 25, ['PAZ077'], true)]), ['Winter Weather Advisory@overnight']);
+  // An alert that simply ended in the evening, as scheduled, is unchanged
+  assert.deepEqual(at([span('Winter Weather Advisory', 13, 19)]), ['Winter Weather Advisory@overnight']);
+});
+
 test('an advisory cut short, or kept for the ridges only, is read as NWS left it', () => {
   // Shortened at 2 AM to end at 4 AM instead of 7 AM
   const shortened = buildFeatures({ targetDate: TARGET, grid: stormGrid(), alerts: [], alertTimeline: [span('Winter Weather Advisory', 22, 28)], now: new Date('2030-01-15T12:05:00Z') });
