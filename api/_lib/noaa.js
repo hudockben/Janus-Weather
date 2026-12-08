@@ -363,19 +363,33 @@ function buildAlertTimeline(features, codes = [...INDIANA_COUNTY_ZONES, INDIANA_
     }
   }
 
-  // Tracking numbers start again at 0001 every January, so a rarely used
-  // product (an Extreme Cold Warning on Dec 31 and another on Jan 2) can carry
-  // the same code twice. A second NEW for the same zone is a different alert.
+  // One zone's chain of messages can hold more than one period of an alert:
+  //  - NWS ended it for the zone (expired, cancelled, replaced by another
+  //    product) and later brought it back under the same code (EXA, EXB);
+  //  - tracking numbers start again at 0001 every January, so a rarely used
+  //    product (an Extreme Cold Warning on Dec 31 and another on Jan 2) can
+  //    carry the same code twice.
+  // A NEW repeated while the alert is still running is a corrected or re-sent
+  // product (CCA, RRA), not a second alert.
+  const CLOSING = new Set(['CAN', 'EXP', 'UPG']);
   const runs = [];
   for (const { code, messages } of chains.values()) {
     messages.sort((a, b) => a.sent - b.sent);
     let run = null;
+    let closed = false;
+    let runEnd = null;
     for (const message of messages) {
-      if (!run || (message.vtec.action === 'NEW' && run.some(earlier => earlier.vtec.action === 'NEW'))) {
+      const action = message.vtec.action;
+      const reopened = closed && !CLOSING.has(action);
+      const newAfterEnd = action === 'NEW' && runEnd !== null && message.sent >= runEnd;
+      if (!run || reopened || newAfterEnd) {
         run = [];
         runs.push({ code, messages: run });
+        runEnd = null;
       }
       run.push(message);
+      closed = CLOSING.has(action);
+      if (message.vtec.ends !== null) runEnd = message.vtec.ends;
     }
   }
 

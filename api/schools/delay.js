@@ -57,15 +57,19 @@ module.exports = async (req, res) => {
       const posted = schoolStatuses[district.school.code] || {};
       const status = posted.status || 'unknown';
 
-      // A district's own days off (in-service days, a longer break than its
-      // neighbors): no forecast applies to it that morning
-      const calendarName = SCHOOL_CODE_TO_NAME[district.school.code];
-      const noSchoolTarget = getNonSchoolReason(targetDate, calendarName);
-
       // A district that has already posted a delay or closure for the forecast
-      // morning is no longer a prediction (a "Closed" on its own day off is
-      // not an announcement)
-      const announced = !noSchoolTarget && posted.statusDate === targetDate && DISRUPTIONS.has(status) ? status : null;
+      // morning is no longer a prediction
+      const postedForTarget = posted.statusDate === targetDate && DISRUPTIONS.has(status) ? status : null;
+
+      // A district's own days off (in-service days, a longer break than its
+      // neighbors): no forecast applies to it that morning. On such a day a
+      // posted closure only restates the day off, but a posted delay means
+      // the district is using it after all (a snow make-up day).
+      const calendarName = SCHOOL_CODE_TO_NAME[district.school.code];
+      const listedOff = getNonSchoolReason(targetDate, calendarName);
+      const usingDayOff = listedOff && postedForTarget && !CLOSURES.has(postedForTarget);
+      const noSchoolTarget = listedOff && !usingDayOff ? listedOff : null;
+      const announced = postedForTarget && !noSchoolTarget ? postedForTarget : null;
 
       return {
         ...district.school,

@@ -278,6 +278,12 @@ test('a tracking number used again in a new year is a different alert', () => {
     'PAZ077 Extreme Cold Warning 12-31T11:00 to 01-01T15:00',
     'PAZ077 Extreme Cold Warning 01-03T05:00 to 01-03T15:00'
   ]);
+  // Same, with the first alert's expiry notice not in view: a NEW sent after it ended
+  const unseenEnd = buildAlertTimeline([
+    message('Extreme Cold Warning', '2030-12-31T09:00:00Z', 'NEW EC.W 0001 301231T1100Z-310101T1500Z', ['PAZ077']),
+    message('Extreme Cold Warning', '2031-01-02T20:00:00Z', 'NEW EC.W 0001 310103T0500Z-310103T1500Z', ['PAZ077'])
+  ]);
+  assert.equal(unseenEnd.length, 2);
   // A zone added to a running alert joins it with EXA, not NEW: still one alert
   const widened = buildAlertTimeline([
     message('Winter Weather Advisory', '2030-01-14T20:10:00Z', 'NEW WW.Y 0003 300115T0300Z-300115T1200Z', ['PAZ077']),
@@ -288,6 +294,40 @@ test('a tracking number used again in a new year is a different alert', () => {
     'PAZ077 Winter Weather Advisory 01-15T03:00 to 01-15T12:00',
     'PAZ078 Winter Weather Advisory 01-15T03:00 to 01-15T12:00'
   ]);
+});
+
+test('a corrected or re-sent product repeating NEW is the same alert, and its cancellation stands', () => {
+  // Issued 3 PM, re-sent in a corrected product (CCA) at 3:09 PM with the same
+  // NEW line, cancelled at 11 PM when the storm went south
+  const timeline = buildAlertTimeline([
+    message('Winter Weather Advisory', '2030-01-14T20:00:00Z', 'NEW WW.Y 0004 300115T0600Z-300115T1500Z', ['PAZ077']),
+    message('Winter Weather Advisory', '2030-01-14T20:09:00Z', 'NEW WW.Y 0004 300115T0600Z-300115T1500Z', ['PAZ077']),
+    message('Winter Weather Advisory', '2030-01-15T04:00:00Z', 'CAN WW.Y 0004 300115T0600Z-300115T1500Z', ['PAZ077'])
+  ]);
+  assert.deepEqual(timeline, []); // cancelled before it began: never in force
+});
+
+test('an alert ended for a zone and later brought back under the same code is two periods', () => {
+  // Expired Saturday 11 AM, re-issued that afternoon (EXB) for Saturday night
+  const twoPeriods = buildAlertTimeline([
+    message('Wind Chill Advisory', '2030-01-26T21:00:00Z', 'NEW WC.Y 0007 300127T0600Z-300127T1600Z', ['PAZ077']),
+    message('Wind Chill Advisory', '2030-01-27T08:00:00Z', 'CON WC.Y 0007 000000T0000Z-300127T1600Z', ['PAZ077']),
+    message('Wind Chill Advisory', '2030-01-27T15:59:00Z', 'EXP WC.Y 0007 000000T0000Z-300127T1600Z', ['PAZ077']),
+    message('Wind Chill Advisory', '2030-01-27T17:40:00Z', 'EXB WC.Y 0007 300128T0300Z-300128T1400Z', ['PAZ077'])
+  ]);
+  assert.deepEqual(summary(twoPeriods), [
+    'PAZ077 Wind Chill Advisory 01-27T06:00 to 01-27T16:00',
+    'PAZ077 Wind Chill Advisory 01-28T03:00 to 01-28T14:00'
+  ]);
+
+  // Replaced by a warning before it began, then re-added (EXA) late that day and cancelled
+  const reAdded = buildAlertTimeline([
+    message('Winter Weather Advisory', '2030-01-05T20:00:00Z', 'NEW WW.Y 0002 300106T1200Z-300107T0300Z', ['PAZ078']),
+    message('Winter Weather Advisory', '2030-01-06T08:43:00Z', 'UPG WW.Y 0002 300106T1200Z-300107T0300Z', ['PAZ078']),
+    message('Winter Weather Advisory', '2030-01-06T23:06:00Z', 'EXA WW.Y 0002 000000T0000Z-300107T0300Z', ['PAZ078']),
+    message('Winter Weather Advisory', '2030-01-07T00:48:00Z', 'CAN WW.Y 0002 000000T0000Z-300107T0300Z', ['PAZ078'])
+  ]);
+  assert.deepEqual(summary(reAdded), ['PAZ078 Winter Weather Advisory 01-06T23:06 to 01-07T00:48 cancelled']);
 });
 
 test('test messages, other counties and repeats of the same message are left out of the timeline', () => {

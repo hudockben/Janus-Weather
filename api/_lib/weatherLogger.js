@@ -614,10 +614,15 @@ async function logWeatherData(options = {}) {
           }
         }
 
-        outcomes[schoolName] = {
-          status: existing.status,
-          cause: isNonWeatherRecord(existing) ? 'non-winter' : null
-        };
+        // (A record the old logger left for today may be the previous
+        // evening's read filed under the wrong date: it scores nothing until
+        // a reading of today's page has replaced it.)
+        if (existing.v === 2) {
+          outcomes[schoolName] = {
+            status: existing.status,
+            cause: isNonWeatherRecord(existing) ? 'non-winter' : null
+          };
+        }
         if (!results.updated.some(u => u.school === schoolName)) {
           results.skipped.push({ school: schoolName, reason: 'Record already exists for today' });
         }

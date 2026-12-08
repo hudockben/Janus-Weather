@@ -365,6 +365,9 @@ test('an alert cancelled soon after the evening began says nothing about the mor
   assert.deepEqual(at([span('Winter Weather Advisory', 16, 25, ['PAZ077'], true)]), ['Winter Weather Advisory@overnight']);
   // An alert that simply ended in the evening, as scheduled, is unchanged
   assert.deepEqual(at([span('Winter Weather Advisory', 13, 19)]), ['Winter Weather Advisory@overnight']);
+  // One in force at decision time counts however short it was: 4-6:15 AM, then called off
+  assert.deepEqual(at([span('Winter Weather Advisory', 28, 30.25, ['PAZ077'], true)]), ['Winter Weather Advisory@bus-time']);
+  assert.deepEqual(at([span('Snow Squall Warning', 30, 30.5, ['PAZ077'], true)], '2030-01-15T11:20:00Z'), ['Snow Squall Warning@bus-time']);
 });
 
 test('an advisory cut short, or kept for the ridges only, is read as NWS left it', () => {

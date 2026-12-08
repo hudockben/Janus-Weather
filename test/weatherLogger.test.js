@@ -685,6 +685,21 @@ test('a record for today left by the old logger is replaced by a good reading, n
   assert.deepEqual(tuesday('United')[0], oldRow('United', 'closed'));
 });
 
+test('before statuses can be read, an old-logger record for today scores nothing', async () => {
+  // Filed by the old logger the evening before, under today's date
+  const oldRow = school => ({ school, date: TUESDAY, status: 'open', temperature: 41, snowfall: 0, type: 'normal', feelsLike: 41 });
+  const store = memoryStore(['Indiana', 'Homer-Center', 'Marion Center', 'Penns Manor', 'Purchase Line', 'United'].map(oldRow));
+  await fileStormForecast(store);
+
+  // 4:17 AM: too early to read today's statuses; the storm forecast stays unscored
+  await run(store, '2030-01-15T09:17:00Z', allSchools(posted('open', MONDAY)));
+  assert.ok(store.state.predictions.filter(e => e.date === TUESDAY).every(e => e.actualStatus === null));
+
+  // 7:17 AM: the delays are posted and scored
+  await run(store, '2030-01-15T12:17:00Z', allSchools(posted('2-hour delay', TUESDAY)));
+  assert.ok(store.state.predictions.filter(e => e.date === TUESDAY).every(e => e.actualStatus === 'delay' && e.correct === true));
+});
+
 // ---------- forecasts are not replaced by guesses made without data ----------
 
 test('with the alert feed down, the forecast on file is left alone', async () => {

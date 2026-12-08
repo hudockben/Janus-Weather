@@ -26,8 +26,8 @@
  *     live model, not equal.
  *   - It has no forecast of what is falling at bus time, so the two weights for
  *     snow and for freezing rain or sleet falling at bus time cannot change its
- *     result. Nor can a weight for amounts no replayed morning reached (at the
- *     time of writing: 6 inches of snow, a tenth of an inch of ice).
+ *     result. Nor can a weight for amounts no replayed morning reached: the
+ *     report ends with the largest amounts it replayed.
  *   - Before 2026-02-26 the history lists disruptions but not open days, so for
  *     those winters a call with no recorded disruption may be a false alarm, a
  *     day off, or a disruption nobody wrote down.
@@ -71,10 +71,10 @@ const EVENING_BEFORE = 21;
 // Blend bulletins are usable about an hour and a half after their run time.
 // The archive holds runs at 01, 07, 13 and 19 UTC until early May 2026, and
 // at 00, 06, 12 and 18 UTC since; a run missing from the archive is replaced
-// by the one before it.
+// by the one before it, going back up to a day.
 const BLEND_RUN_HOURS = [0, 1, 6, 7, 12, 13, 18, 19];
 const BLEND_LAG_MS = 90 * 60 * 1000;
-const BLEND_FALLBACKS = 3;
+const BLEND_FALLBACKS = BLEND_RUN_HOURS.length - 1;
 
 // No winter alert runs anywhere near this long; older products are not needed
 // to know where an alert stood at forecast time.
@@ -337,6 +337,10 @@ async function loadBlend(runMs) {
 
 // --- Replay ----------------------------------------------------------------------
 
+// The largest amounts any replay saw: a weight for more than this cannot
+// change the report.
+const replayed = { snowOvernightIn: 0, snowSchoolDayIn: 0, iceIn: 0, minWindChillF: Infinity };
+
 function makeReplay(alertsAt, observations) {
   const morningCache = new Map();
 
@@ -386,6 +390,13 @@ function makeReplay(alertsAt, observations) {
     if (!blend) {
       const observed = observedMorning(date);
       if (observed) Object.assign(features, observed);
+    }
+
+    for (const key of ['snowOvernightIn', 'snowSchoolDayIn', 'iceIn']) {
+      if (features[key] != null && features[key] > replayed[key]) replayed[key] = features[key];
+    }
+    if (features.minWindChillF != null && features.minWindChillF < replayed.minWindChillF) {
+      replayed.minWindChillF = features.minWindChillF;
     }
     return { ...scoreDisruption(features), features, hadForecast: Boolean(blend) };
   };
@@ -543,6 +554,10 @@ async function main() {
   console.log(`  Mornings with a winter advisory or warning in effect for the bus run (as it turned out): ${totals.alertMornings}, of which ${totals.alertConfirmed} have a recorded disruption.`);
   console.log(`  Before ${COMPLETE_LOGGING_SINCE} a call "without" a recorded disruption may be a false alarm,`);
   console.log('  a day off, or a disruption nobody wrote down.');
+
+  console.log(`\nLargest amounts replayed: ${replayed.snowOvernightIn}" of snow overnight, ${replayed.snowSchoolDayIn}" during the school day,`);
+  console.log(`${replayed.iceIn}" of ice, a ${Math.round(replayed.minWindChillF)}°F wind chill. Weights for more than this cannot change the report,`);
+  console.log('nor can the two weights for what is falling at bus time.');
 }
 
 main().catch(error => {

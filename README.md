@@ -18,7 +18,10 @@ things from the National Weather Service:
   Alerts are read from NWS's record of what it issued over the last three days,
   not only from the list of what is active this minute, so an advisory that
   ended at 1 AM or was cancelled at 4 AM counts for exactly the hours it was in
-  force.
+  force. One that NWS called off counts only if it was in force during the bus
+  run or for at least three hours of the night: an advisory cancelled soon
+  after the evening began, when a storm fizzled, says nothing about the
+  morning.
 - **The numeric forecast grid** for the district: inches of snow from 6 PM the
   evening before to 8 AM, ice accumulation, and the lowest wind chill between
   5 and 9 AM. If the grid cannot be reached, the numbers already on file for
@@ -99,5 +102,5 @@ days-off file below is the reliable way to keep a holiday out of the score.
   recorded school statuses. Run it before and after changing a weight. It
   cannot check the two weights for snow or for freezing rain or sleet falling
   at bus time (the archive has no forecast of what is falling), nor a weight
-  for amounts no archived morning reached. Its header lists what else it
-  cannot tell you.
+  for amounts no archived morning reached; the report ends with the largest
+  amounts it replayed. Its header lists what else it cannot tell you.

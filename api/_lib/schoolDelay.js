@@ -176,14 +176,19 @@ function classifyStatusText(statusText, detailText = '') {
   const note = plain(detailText);
   const remote = /flexible instruction|remote (learning|instruction)|virtual (learning|instruction|day)/;
   // "Traditional snow day - no flexible instruction" says the opposite
-  const notRemote = /\bno(t a)? (flexible instruction|remote|virtual)/;
+  const notRemote = /\b(no|not an?) (flexible instruction|remote (learning|instruction)|virtual (learning|instruction|day))\b/;
+  const isRemote = text => remote.test(text) && !notRemote.test(text);
+  const delayed = /delay|hours? late|late (start|opening|arrival)/.test(status);
 
-  if (/dismiss|closing early|early (closing|closure|release)|clos(e|es|ing) at \d/.test(status)) return 'early dismissal';
-  if (/delay|hours? late|late (start|opening|arrival)/.test(status)) {
+  if (/dismiss|closing early|early (closing|closure|release)/.test(status)) return 'early dismissal';
+  // "Closing at 12:30" is an early dismissal; "2 Hour Delay, Closing at 1:30"
+  // is still a delay as far as the morning is concerned
+  if (!delayed && /clos(e|es|ing) at (\d|noon)/.test(status)) return 'early dismissal';
+  if (delayed) {
     return /(2|two)[\s-]*h(ou)?rs?/.test(status) ? '2-hour delay' : 'delayed';
   }
-  if (remote.test(status)) return 'flexible instruction';
-  if (/clos/.test(status)) return remote.test(note) && !notRemote.test(note) ? 'flexible instruction' : 'closed';
+  if (isRemote(status)) return 'flexible instruction';
+  if (/clos/.test(status)) return isRemote(note) ? 'flexible instruction' : 'closed';
   if (/^\s*(open|on time|normal)\b/.test(status)) return 'open';
   return 'unknown';
 }
@@ -781,8 +786,10 @@ function predictAllDistricts(inputs, { now = new Date(), targetDate = getTargetS
   // Either the school day is further out than NWS forecasts (about a week),
   // or NWS could not be reached. A zero made of no information must never be
   // shown or filed as "quiet".
-  const noData = counted.every(d => (d.features.source === 'none' || d.features.source === 'observed') &&
-    d.features.alerts.length === 0);
+  // (A reading that adds a factor, such as dangerous cold at bus time, is
+  // something known: it is shown, with a notice that it stands alone.)
+  const noData = counted.every(d => d.features.alerts.length === 0 &&
+    (d.features.source === 'none' || (d.features.source === 'observed' && d.probability === 0)));
   const BEYOND_RANGE_HOURS = 6.5 * 24;
   const noDataReason = !noData ? null
     : (districts[0].features.leadHours > BEYOND_RANGE_HOURS ? 'beyond-range' : 'unavailable');

@@ -321,6 +321,12 @@ test('status wording seen on district pages: early closing times, non-breaking s
   assert.equal(classifyStatusText('2 Hour Delay'), '2-hour delay');
   assert.equal(classifyStatusText('Closed', 'Traditional snow day - no flexible instruction'), 'closed');
   assert.equal(classifyStatusText('Closed', 'Flexible Instruction Day for all students'), 'flexible instruction');
+  // A delay that also names a closing time is still the morning's delay
+  assert.equal(classifyStatusText('2 Hour Delay, Closing at 1:30 PM'), '2-hour delay');
+  assert.equal(classifyStatusText('Closes at noon'), 'early dismissal');
+  // A note that only says how the remote day works is still a remote day
+  assert.equal(classifyStatusText('Closed', 'Flexible Instruction Day - no virtual meetings, work is asynchronous'), 'flexible instruction');
+  assert.equal(classifyStatusText('Closed - No Flexible Instruction'), 'closed');
 });
 
 test('a district on its own day off is forecast but left out of the county figures', () => {
@@ -348,6 +354,12 @@ test('a thermometer reading alone, with no forecast and no alert, is no data', (
   assert.equal(blind.districts[0].features.source, 'observed');
   assert.equal(blind.noData, true);
   assert.equal(blind.noDataReason, 'unavailable');
+
+  // A reading that is itself a reason (dangerous cold at bus time) is shown
+  const bitter = { temperature: { fahrenheit: -2 }, windSpeed: { mph: 12 } };
+  const cold = predictAllDistricts(makeInputs({ current: bitter }), { now: sixFifteen, targetDate: TARGET });
+  assert.equal(cold.noData, false);
+  assert.ok(cold.county.probability > 0);
 
   // With an advisory out, the alert is real information: a forecast, from alerts alone
   const alerts = [makeAlert('Winter Weather Advisory', '2030-01-14', 22, 34)];
