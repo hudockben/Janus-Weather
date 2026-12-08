@@ -249,6 +249,21 @@ test('re-running with an unchanged forecast writes nothing; a changed one keeps 
   assert.equal(log[0].predictedDisruption, true);
 });
 
+test('a pending forecast from the old model is replaced in place, never duplicated', () => {
+  const now = new Date('2030-01-15T01:30:00Z');
+  const forecast = stormForecast(TUESDAY, now);
+  const schools = ['Indiana', 'Homer-Center', 'Marion Center', 'Penns Manor', 'Purchase Line', 'United'];
+  // As the old logger wrote them: no modelVersion, no features, not yet scored
+  const log = schools.map(school => ({ date: TUESDAY, school, delayProbability: 22, closureProbability: 28, predictedDisruption: false, actualStatus: null, correct: null }));
+
+  assert.equal(saveForecast(log, forecast, {}, now), 6);
+  assert.equal(log.length, 6);
+  for (const entry of log) {
+    assert.equal(entry.modelVersion, MODEL_VERSION);
+    assert.ok(entry.features);
+  }
+});
+
 test('a forecast that has been scored is never overwritten', () => {
   const log = [];
   const evening = new Date('2030-01-15T01:30:00Z');

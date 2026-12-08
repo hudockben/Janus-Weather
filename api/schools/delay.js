@@ -57,18 +57,20 @@ module.exports = async (req, res) => {
       const posted = schoolStatuses[district.school.code] || {};
       const status = posted.status || 'unknown';
 
-      // A district that has already posted a delay or closure for the forecast
-      // morning is no longer a prediction
-      const announced = posted.statusDate === targetDate && DISRUPTIONS.has(status) ? status : null;
-
       // A district's own days off (in-service days, a longer break than its
       // neighbors): no forecast applies to it that morning
       const calendarName = SCHOOL_CODE_TO_NAME[district.school.code];
+      const noSchoolTarget = getNonSchoolReason(targetDate, calendarName);
+
+      // A district that has already posted a delay or closure for the forecast
+      // morning is no longer a prediction (a "Closed" on its own day off is
+      // not an announcement)
+      const announced = !noSchoolTarget && posted.statusDate === targetDate && DISRUPTIONS.has(status) ? status : null;
 
       return {
         ...district.school,
         noSchoolToday: getNonSchoolReason(today, calendarName),
-        noSchoolTarget: getNonSchoolReason(targetDate, calendarName),
+        noSchoolTarget,
         currentStatus: status,
         statusSource: posted.source || 'unavailable',
         statusDate: posted.statusDate || null,
@@ -84,12 +86,15 @@ module.exports = async (req, res) => {
     // What has already been posted for the forecast morning outranks any
     // percentage: the headline must not say "normal schedule expected" above
     // six announced delays.
-    const announcedSchools = schoolsWithStatus.filter(s => s.announced);
+    // Only districts that have school that morning are counted.
+    const inSession = schoolsWithStatus.filter(s => !s.noSchoolTarget);
+    const announcedSchools = inSession.filter(s => s.announced);
     const announcements = announcedSchools.length === 0 ? null : {
       total: announcedSchools.length,
       closures: announcedSchools.filter(s => CLOSURES.has(s.announced)).length,
       delays: announcedSchools.filter(s => !CLOSURES.has(s.announced)).length,
-      of: schoolsWithStatus.length
+      of: inSession.length,
+      noSchool: schoolsWithStatus.length - inSession.length
     };
 
     let status = county.status;
@@ -115,6 +120,10 @@ module.exports = async (req, res) => {
         notices.push('The NWS snow and temperature forecast could not be loaded just now; those figures are from the last forecast on file.');
       } else if (county.features.source === 'temps-only') {
         notices.push('The NWS snow and ice forecast could not be loaded just now, so this estimate rests on temperature and alerts alone.');
+      } else if (county.features.source === 'observed') {
+        notices.push('The NWS forecast could not be loaded just now, so this estimate rests on NWS alerts and the latest airport reading alone.');
+      } else if (county.features.source === 'none') {
+        notices.push('The NWS forecast could not be loaded just now, so this estimate rests on NWS alerts alone.');
       }
     }
     if (calendarProblem) {

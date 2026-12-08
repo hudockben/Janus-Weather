@@ -265,6 +265,31 @@ test('each zone follows its own messages: cancelled for one, upgraded for anothe
   ]);
 });
 
+test('a tracking number used again in a new year is a different alert', () => {
+  // EC.W.0001 on Dec 31 (the year's first Extreme Cold Warning), then the
+  // next year's first, also 0001, on Jan 2
+  const timeline = buildAlertTimeline([
+    message('Extreme Cold Warning', '2030-12-31T09:00:00Z', 'NEW EC.W 0001 301231T1100Z-310101T1500Z', ['PAZ077']),
+    message('Extreme Cold Warning', '2031-01-01T08:00:00Z', 'CON EC.W 0001 000000T0000Z-310101T1500Z', ['PAZ077']),
+    message('Extreme Cold Warning', '2031-01-01T15:00:00Z', 'EXP EC.W 0001 000000T0000Z-310101T1500Z', ['PAZ077']),
+    message('Extreme Cold Warning', '2031-01-02T20:00:00Z', 'NEW EC.W 0001 310103T0500Z-310103T1500Z', ['PAZ077'])
+  ]);
+  assert.deepEqual(summary(timeline), [
+    'PAZ077 Extreme Cold Warning 12-31T11:00 to 01-01T15:00',
+    'PAZ077 Extreme Cold Warning 01-03T05:00 to 01-03T15:00'
+  ]);
+  // A zone added to a running alert joins it with EXA, not NEW: still one alert
+  const widened = buildAlertTimeline([
+    message('Winter Weather Advisory', '2030-01-14T20:10:00Z', 'NEW WW.Y 0003 300115T0300Z-300115T1200Z', ['PAZ077']),
+    message('Winter Weather Advisory', '2030-01-15T01:00:00Z', 'EXA WW.Y 0003 300115T0300Z-300115T1200Z', ['PAZ078']),
+    message('Winter Weather Advisory', '2030-01-15T08:00:00Z', 'CON WW.Y 0003 000000T0000Z-300115T1200Z', ['PAZ077', 'PAZ078'])
+  ]);
+  assert.deepEqual(summary(widened).sort(), [
+    'PAZ077 Winter Weather Advisory 01-15T03:00 to 01-15T12:00',
+    'PAZ078 Winter Weather Advisory 01-15T03:00 to 01-15T12:00'
+  ]);
+});
+
 test('test messages, other counties and repeats of the same message are left out of the timeline', () => {
   const real = message('Winter Weather Advisory', '2030-01-14T20:10:00Z', 'NEW WW.Y 0003 300115T0300Z-300115T1200Z', ['PAZ077']);
   const timeline = buildAlertTimeline([

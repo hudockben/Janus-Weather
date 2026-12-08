@@ -1,6 +1,8 @@
 // School Delay Prediction for Indiana County, PA
 // Analyzes weather conditions to estimate delay/closure probability
 
+const fs = require('fs');
+const path = require('path');
 const { buildFeatures, ALERT_TIMING } = require('./features');
 const { getNonSchoolReason, getTargetSchoolDay } = require('./schoolCalendar');
 
@@ -169,16 +171,19 @@ const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july',
 // day ("Closed" + "Flexible Instruction Day #2"); a delay whose note merely
 // mentions remote learning is still a delay.
 function classifyStatusText(statusText, detailText = '') {
-  const status = (statusText || '').toLowerCase();
-  const note = (detailText || '').toLowerCase();
+  const plain = text => (text || '').toLowerCase().replace(/&nbsp;|\u00a0/g, ' ');
+  const status = plain(statusText);
+  const note = plain(detailText);
   const remote = /flexible instruction|remote (learning|instruction)|virtual (learning|instruction|day)/;
+  // "Traditional snow day - no flexible instruction" says the opposite
+  const notRemote = /\bno(t a)? (flexible instruction|remote|virtual)/;
 
-  if (/dismiss|closing early|early (closing|closure|release)/.test(status)) return 'early dismissal';
+  if (/dismiss|closing early|early (closing|closure|release)|clos(e|es|ing) at \d/.test(status)) return 'early dismissal';
   if (/delay|hours? late|late (start|opening|arrival)/.test(status)) {
     return /(2|two)[\s-]*h(ou)?rs?/.test(status) ? '2-hour delay' : 'delayed';
   }
   if (remote.test(status)) return 'flexible instruction';
-  if (/clos/.test(status)) return remote.test(note) ? 'flexible instruction' : 'closed';
+  if (/clos/.test(status)) return remote.test(note) && !notRemote.test(note) ? 'flexible instruction' : 'closed';
   if (/^\s*(open|on time|normal)\b/.test(status)) return 'open';
   return 'unknown';
 }
@@ -352,7 +357,7 @@ async function getSchoolStatuses() {
 
 // --- History ---------------------------------------------------------------------
 
-const rawHistoricalData = require('./historicalData.json');
+const HISTORICAL_DATA_PATH = path.join(__dirname, 'historicalData.json');
 
 const SCHOOL_NAME_FIXES = { 'Homer Center': 'Homer-Center' };
 
@@ -373,11 +378,24 @@ function isNonWeatherRecord(record) {
 // non-weather closures removed. Built on first use, so that a problem reading
 // the calendar surfaces as an error from the request or run that needs it
 // rather than as a crash while the module loads.
+//
+// It only refines the split between a delay and a closure, so a history file
+// that cannot be read leaves the forecast without it rather than taking the
+// site down. (The logger reads the same file strictly before it writes
+// anything, and stops on an unreadable one.)
 let cleanedHistory = null;
 
 function getHistory() {
   if (cleanedHistory === null) {
-    cleanedHistory = rawHistoricalData
+    let records = [];
+    try {
+      records = JSON.parse(fs.readFileSync(HISTORICAL_DATA_PATH, 'utf8'));
+      if (!Array.isArray(records)) throw new Error('not a list of records');
+    } catch (error) {
+      console.error(`historicalData.json could not be read (${error.message}); similar past days are not used.`);
+      records = [];
+    }
+    cleanedHistory = records
       .map(record => ({ ...record, school: SCHOOL_NAME_FIXES[record.school] || record.school }))
       .filter(record => !isNonWeatherRecord(record));
   }
@@ -748,16 +766,23 @@ function predictAllDistricts(inputs, { now = new Date(), targetDate = getTargetS
       alertsAvailable: inputs.alertsAvailable !== false,
       now
     });
-    return { school, features, ...scoreDisruption(features) };
+    // A district's own day off (an in-service day, a longer break than its
+    // neighbors): it is still forecast, but left out of the county figures
+    const noSchool = getNonSchoolReason(targetDate, SCHOOL_CODE_TO_HISTORICAL_NAME[school.code]);
+    return { school, features, noSchool, ...scoreDisruption(features) };
   });
 
-  const county = summarizeCounty(districts);
+  const inSession = districts.filter(d => !d.noSchool);
+  const counted = inSession.length > 0 ? inSession : districts;
+  const county = summarizeCounty(counted);
 
-  // True when nothing at all is known about that morning: no forecast numbers
-  // for any district and no alert. Either the school day is further out than
-  // NWS forecasts (about a week), or NWS could not be reached. A zero made of
-  // no information must never be shown or filed as "quiet".
-  const noData = districts.every(d => d.features.source === 'none' && d.features.alerts.length === 0);
+  // True when nothing is known about that morning: no forecast for any
+  // district (at most the thermometer reading of the moment) and no alert.
+  // Either the school day is further out than NWS forecasts (about a week),
+  // or NWS could not be reached. A zero made of no information must never be
+  // shown or filed as "quiet".
+  const noData = counted.every(d => (d.features.source === 'none' || d.features.source === 'observed') &&
+    d.features.alerts.length === 0);
   const BEYOND_RANGE_HOURS = 6.5 * 24;
   const noDataReason = !noData ? null
     : (districts[0].features.leadHours > BEYOND_RANGE_HOURS ? 'beyond-range' : 'unavailable');

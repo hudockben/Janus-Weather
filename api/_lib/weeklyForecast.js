@@ -8,7 +8,7 @@ const { calculateWindChill } = require('./noaa');
 const { predictAllDistricts, summarizeCounty, scoreDisruption, INDIANA_COUNTY_SCHOOLS, PREDICT_DISRUPTION_AT } = require('./schoolDelay');
 const { withSavedAlerts } = require('./features');
 const { fetchForecastInputs } = require('./schoolForecast');
-const { getForecastOnFile } = require('./weatherLogger');
+const { getForecastOnFile, SCHOOL_CODE_TO_NAME } = require('./weatherLogger');
 const { easternParts, addDays, weekdayName } = require('./easternTime');
 const { getNonSchoolReason } = require('./schoolCalendar');
 
@@ -127,7 +127,8 @@ async function generateWeeklyForecast({ now = new Date(), deadlineMs = 7000 } = 
         };
         return { school, features, ...scoreDisruption(features) };
       });
-      county = summarizeCounty(districts);
+      const inSession = districts.filter(d => !getNonSchoolReason(dateStr, SCHOOL_CODE_TO_NAME[d.school.code]));
+      county = summarizeCounty(inSession.length > 0 ? inSession : districts);
     } else {
       ({ county, districts, noData } = predictAllDistricts(inputs, { now, targetDate: dateStr, onFile }));
     }

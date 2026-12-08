@@ -442,7 +442,7 @@ function renderSchoolDelay(data) {
       a.closures ? `${a.closures} ${a.closures === 1 ? 'closure' : 'closures'}` : '',
       a.delays ? `${a.delays} ${a.delays === 1 ? 'delay' : 'delays'}` : ''
     ].filter(Boolean).join(' and ');
-    headline = `${a.total} of ${a.of} districts have posted for ${when}`;
+    headline = `${a.total} of ${a.of} districts ${a.noSchool ? 'with school ' : ''}have posted for ${when}`;
     headlineClass = a.closures > 0 ? 'high' : 'moderate';
     recommendation = `Posted so far: ${posted}. See each district below.` +
       (a.total < a.of ? ' The percentages are the weather forecast for districts that have not posted.' : '');
@@ -539,10 +539,10 @@ function renderSchoolDelay(data) {
             </div>
             <div class="school-row tomorrow-row">
               <span class="row-label">${targetRowLabel}:</span>
-              ${s.announced ? `
-                <span class="school-current-status ${getStatusClass(s.announced)}">Announced: ${getStatusLabel(s.announced)}</span>
-              ` : s.noSchoolTarget ? `
+              ${s.noSchoolTarget ? `
                 <span class="school-current-status status-unknown" title="${s.noSchoolTarget}">No school</span>
+              ` : s.announced ? `
+                <span class="school-current-status ${getStatusClass(s.announced)}">Announced: ${getStatusLabel(s.announced)}</span>
               ` : data.noData ? `
                 <span class="school-current-status status-unknown">No forecast yet</span>
               ` : `

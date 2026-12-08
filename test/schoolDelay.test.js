@@ -313,3 +313,76 @@ test('a district missing from the status page is reported as unknown, never as o
     delete require.cache[require.resolve('../api/_lib/schoolDelay')];
   }
 });
+
+test('status wording seen on district pages: early closing times, non-breaking spaces, a negated note', () => {
+  assert.equal(classifyStatusText('Closing at 12:30'), 'early dismissal');
+  assert.equal(classifyStatusText('Closes at 1:00 PM'), 'early dismissal');
+  assert.equal(classifyStatusText('2&nbsp;Hour&nbsp;Delay'), '2-hour delay');
+  assert.equal(classifyStatusText('2 Hour Delay'), '2-hour delay');
+  assert.equal(classifyStatusText('Closed', 'Traditional snow day - no flexible instruction'), 'closed');
+  assert.equal(classifyStatusText('Closed', 'Flexible Instruction Day for all students'), 'flexible instruction');
+});
+
+test('a district on its own day off is forecast but left out of the county figures', () => {
+  // Monday Nov 30, 2026: Marion Center and Purchase Line are still on Thanksgiving break
+  const target = '2026-11-30';
+  const quiet = makeGrid(target, { snow: [0, 0, 0, 0], windChill: [25, 25, 25, 25, 25], temperature: [30, 30, 30, 30, 30] });
+  const snowy = makeGrid(target, { snow: [0, 3, 3, 1], windChill: [12, 11, 11, 12, 15], temperature: [22, 21, 21, 22, 24] });
+  const inputs = makeInputs({ grid: quiet });
+  inputs.grids.MCASD = snowy;  // heavy snow only where there is no school
+  inputs.grids.PLSD = snowy;
+  const result = predictAllDistricts(inputs, { now: new Date('2026-11-30T01:30:00Z'), targetDate: target });
+
+  const byCode = Object.fromEntries(result.districts.map(d => [d.school.code, d]));
+  assert.ok(byCode.MCASD.noSchool && byCode.PLSD.noSchool);
+  assert.equal(byCode.IASD.noSchool, null);
+  assert.ok(byCode.MCASD.probability > 50);   // still forecast...
+  assert.equal(result.county.probability, 0); // ...but not counted for the county
+});
+
+test('a thermometer reading alone, with no forecast and no alert, is no data', () => {
+  // 6:15 AM on the morning itself: every NWS forecast unreachable, nothing on file
+  const sixFifteen = new Date('2030-01-15T11:15:00Z');
+  const current = { temperature: { fahrenheit: 30 }, windSpeed: { mph: 5 } };
+  const blind = predictAllDistricts(makeInputs({ current }), { now: sixFifteen, targetDate: TARGET });
+  assert.equal(blind.districts[0].features.source, 'observed');
+  assert.equal(blind.noData, true);
+  assert.equal(blind.noDataReason, 'unavailable');
+
+  // With an advisory out, the alert is real information: a forecast, from alerts alone
+  const alerts = [makeAlert('Winter Weather Advisory', '2030-01-14', 22, 34)];
+  const alertOnly = predictAllDistricts(makeInputs({ current, alerts }), { now: sixFifteen, targetDate: TARGET });
+  assert.equal(alertOnly.noData, false);
+  assert.ok(alertOnly.county.probability >= 50);
+});
+
+test('a history file that cannot be read leaves the forecast without similar days, not without a forecast', () => {
+  const { execFileSync } = require('node:child_process');
+  const script = `
+    const fs = require('fs');
+    const realRead = fs.readFileSync;
+    fs.readFileSync = (file, ...rest) => String(file).endsWith('historicalData.json') ? '[{"date": "2026-01-06",' : realRead(file, ...rest);
+    console.error = () => {};
+    const { predictAllDistricts } = require('./api/_lib/schoolDelay');
+    const { makeGrid, makeAlert, makeInputs } = require('./test/helpers');
+    const grid = makeGrid('2030-01-15', { snow: [0, 2, 2, 0], windChill: [12, 11, 11, 12, 15], temperature: [22, 21, 21, 22, 24] });
+    const alerts = [makeAlert('Winter Weather Advisory', '2030-01-14', 22, 34)];
+    const result = predictAllDistricts(makeInputs({ grid, alerts }), { now: new Date('2030-01-15T01:30:00Z'), targetDate: '2030-01-15' });
+    console.log(JSON.stringify({ probability: result.county.probability, matches: result.districts[0].historicalMatch ? result.districts[0].historicalMatch.matchCount : 0 }));
+  `;
+  const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: require('node:path').join(__dirname, '..'), encoding: 'utf8' }));
+  assert.ok(out.probability >= 50);
+  assert.equal(out.matches, 0);
+});
+
+test('each district is scored on its own grid', () => {
+  const quiet = makeGrid(TARGET, { snow: [0, 0, 0, 0], windChill: [25, 25, 25, 25, 25], temperature: [30, 30, 30, 30, 30] });
+  const snowy = makeGrid(TARGET, { snow: [0, 3, 3, 1], windChill: [12, 11, 11, 12, 15], temperature: [22, 21, 21, 22, 24] });
+  const inputs = makeInputs({ grid: quiet });
+  inputs.grids.USD = snowy;
+  const result = predictAllDistricts(inputs, { now: eveningBefore, targetDate: TARGET });
+  const byCode = Object.fromEntries(result.districts.map(d => [d.school.code, d]));
+  assert.equal(byCode.IASD.probability, 0);
+  assert.ok(byCode.USD.probability > 0);
+  assert.equal(byCode.USD.features.snowOvernightIn, 6.2);
+});

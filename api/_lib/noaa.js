@@ -363,9 +363,24 @@ function buildAlertTimeline(features, codes = [...INDIANA_COUNTY_ZONES, INDIANA_
     }
   }
 
-  const timeline = [];
+  // Tracking numbers start again at 0001 every January, so a rarely used
+  // product (an Extreme Cold Warning on Dec 31 and another on Jan 2) can carry
+  // the same code twice. A second NEW for the same zone is a different alert.
+  const runs = [];
   for (const { code, messages } of chains.values()) {
     messages.sort((a, b) => a.sent - b.sent);
+    let run = null;
+    for (const message of messages) {
+      if (!run || (message.vtec.action === 'NEW' && run.some(earlier => earlier.vtec.action === 'NEW'))) {
+        run = [];
+        runs.push({ code, messages: run });
+      }
+      run.push(message);
+    }
+  }
+
+  const timeline = [];
+  for (const { code, messages } of runs) {
     const newestFirst = [...messages].reverse();
     const latest = newestFirst[0];
 

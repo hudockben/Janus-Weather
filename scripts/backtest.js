@@ -9,7 +9,11 @@
  * them, and scores the result against the recorded school statuses.
  *
  * Inputs replayed
- *   - NWS alerts for Indiana County that had been issued by forecast time.
+ *   - NWS alerts for Indiana County as they stood at forecast time. Every
+ *     product NWS issued about each winter alert (the first notice, each
+ *     update, extension, cancellation) is rebuilt from the archive, and only
+ *     those issued by forecast time are passed through buildAlertTimeline(),
+ *     the same code the live model uses on NWS's alert history.
  *   - The NWS National Blend of Models bulletin for the Indiana County airport
  *     that was available at forecast time: six-hourly snow and ice amounts,
  *     temperature and wind. The live model reads the same quantities from the
@@ -18,12 +22,12 @@
  *     wind chill stands in for the forecast, and snow and ice are left out.
  *
  * What this cannot tell you
- *   - It is one forecast point for the whole county, and it has no forecast of
- *     what is falling at bus time, so it is close to the live model, not equal.
- *   - Alert start and end times are the archive's final ones. An advisory that
- *     was later extended, cut short or cancelled is replayed as it ended up,
- *     not as it stood at forecast time. In a check of 1,232 zone-mornings this
- *     changed 8 calls.
+ *   - It is one forecast point for the whole county, so it is close to the
+ *     live model, not equal.
+ *   - It has no forecast of what is falling at bus time, so the two weights for
+ *     snow and for freezing rain or sleet falling at bus time cannot change its
+ *     result. Nor can a weight for amounts no replayed morning reached (at the
+ *     time of writing: 6 inches of snow, a tenth of an inch of ice).
  *   - Before 2026-02-26 the history lists disruptions but not open days, so for
  *     those winters a call with no recorded disruption may be a false alarm, a
  *     day off, or a disruption nobody wrote down.
@@ -39,12 +43,12 @@ const os = require('os');
 const path = require('path');
 
 const lib = name => require(path.join(__dirname, '..', 'api', '_lib', name));
-const { buildFeatures, selectAlerts, getWindows } = lib('features');
+const { buildFeatures, selectAlerts, getWindows, classifyAlert } = lib('features');
 const { scoreDisruption, isNonWeatherRecord, INDIANA_COUNTY_SCHOOLS } = lib('schoolDelay');
 const { getScorableEntries, loadHistoricalData, tally, SCHOOL_CODE_TO_NAME } = lib('weatherLogger');
 const { easternToMs, addDays, dayOfWeek } = lib('easternTime');
 const { getNonSchoolReason } = lib('schoolCalendar');
-const { calculateWindChill } = lib('noaa');
+const { calculateWindChill, buildAlertTimeline } = lib('noaa');
 
 const ARCHIVE = 'https://mesonet.agron.iastate.edu';
 const ARCHIVE_START = '2020-11-01';
@@ -64,10 +68,17 @@ const FIRST_SEASON_WITH_HISTORY = 2023;
 const MORNING_BEFORE = 10;
 const EVENING_BEFORE = 21;
 
-// Blend bulletins are issued for these UTC hours and are usable about an hour
-// and a half later.
-const BLEND_RUN_HOURS = [1, 7, 13, 19];
+// Blend bulletins are usable about an hour and a half after their run time.
+// The archive holds runs at 01, 07, 13 and 19 UTC until early May 2026, and
+// at 00, 06, 12 and 18 UTC since; a run missing from the archive is replaced
+// by the one before it.
+const BLEND_RUN_HOURS = [0, 1, 6, 7, 12, 13, 18, 19];
 const BLEND_LAG_MS = 90 * 60 * 1000;
+const BLEND_FALLBACKS = 3;
+
+// No winter alert runs anywhere near this long; older products are not needed
+// to know where an alert stood at forecast time.
+const ALERT_LOOKBACK_MS = 30 * 24 * HOUR;
 
 const args = process.argv.slice(2);
 const refresh = args.includes('--refresh');
@@ -102,35 +113,163 @@ async function download(name, url, { fresh = false } = {}) {
 
 const todayUtc = () => new Date().toISOString().slice(0, 10);
 
-// Alerts in the shape getAlerts() returns, plus when each was first issued
-async function loadAlerts() {
+// Zones and county codes to follow, and the codes the live model knows them by
+const ALERT_SOURCES = [
+  ['PAZ077', ['PAZ077']],
+  ['PAZ078', ['PAZ078']],
+  ['PAZ023', ['PAZ077', 'PAZ078']],  // one zone covered the whole county until 2023
+  ['PAC063', ['PAC063']]             // county-based products such as snow squall warnings
+];
+const ALERT_CODES = ['PAZ077', 'PAZ078', 'PAC063'];
+
+// "PAZ016-074-076>078-021815-" -> ['PAZ016', 'PAZ074', 'PAZ076', 'PAZ077', 'PAZ078']
+function expandUgc(text) {
+  const codes = [];
+  let prefix = null;
+  for (const raw of text.replace(/\s+/g, '').split('-')) {
+    if (!raw || /^\d{6}$/.test(raw)) continue;  // the trailing purge time
+    let token = raw;
+    const withPrefix = /^([A-Z]{2}[CZ])(.*)$/.exec(token);
+    if (withPrefix) { prefix = withPrefix[1]; token = withPrefix[2]; }
+    if (!prefix || !token) continue;
+    const range = /^(\d{3})>(\d{3})$/.exec(token);
+    if (range) {
+      for (let n = Number(range[1]); n <= Number(range[2]); n++) codes.push(prefix + String(n).padStart(3, '0'));
+    } else if (/^\d{3}$/.test(token)) {
+      codes.push(prefix + token);
+    }
+  }
+  return codes;
+}
+
+// Every (product time, zone, VTEC line) for one alert, from the text of each
+// product NWS issued about it. `tag` is "WW.Y.0013": the line must be about
+// this alert, not another one carried in the same product.
+function productRows(history, tag) {
+  const rows = [];
+  for (const product of [history.report, ...(history.svs || [])]) {
+    if (!product || !product.text) continue;
+    const sent = Date.parse(product.valid);
+    if (!Number.isFinite(sent)) continue;
+    for (const segment of product.text.split('$$')) {
+      const lines = segment.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (!/^[A-Z]{2}[CZ]\d{3}[->]/.test(lines[i])) continue;
+        // The zone list may wrap over several lines, up to one ending in DDHHMM-
+        let ugcText = lines[i];
+        let k = i;
+        while (!/\d{6}-\s*$/.test(lines[k]) && k + 1 < lines.length && /^[A-Z0-9>-]+\s*$/.test(lines[k + 1])) ugcText += lines[++k];
+        const zones = expandUgc(ugcText);
+        for (let v = k + 1; v < lines.length && /^\/O\./.test(lines[v].trim()); v++) {
+          const vtec = lines[v].trim();
+          const match = /^\/O\.[A-Z]{3}\.[A-Z]{4}\.([A-Z]{2}\.[A-Z]\.\d{4})\./.exec(vtec);
+          if (!match || match[1] !== tag) continue;
+          for (const zone of zones) rows.push({ sent, zone, vtec });
+        }
+        break;
+      }
+    }
+  }
+  return rows;
+}
+
+// NWS alert messages for Indiana County, in the shape NWS's alert history
+// returns them (one per zone and product), oldest first. buildAlertTimeline()
+// turns those issued by a given moment into the alerts as they stood then.
+// Returns { messages, alerts, fallbacks }: `alerts` counts the winter alerts
+// found, `fallbacks` those whose product history could not be read, which are
+// replayed with the archive's final times from their first issue.
+async function loadAlertMessages() {
   const tomorrow = addDays(todayUtc(), 1);
-  const sources = [
-    ['PAZ077', ['PAZ077']],
-    ['PAZ078', ['PAZ078']],
-    ['PAZ023', ['PAZ077', 'PAZ078']],  // one zone covered the whole county until 2023
-    ['PAC063', ['PAC063']]             // county-based products such as snow squall warnings
-  ];
-  const alerts = [];
-  for (const [ugc, zones] of sources) {
+  const wanted = new Map();
+  for (const [ugc, codes] of ALERT_SOURCES) {
     const text = await download(`alerts_${ugc}.json`,
       `${ARCHIVE}/json/vtec_events_byugc.py?ugc=${ugc}&sdate=${ARCHIVE_START}&edate=${tomorrow}`, { fresh: true });
     for (const event of JSON.parse(text || '{}').events || []) {
-      if (!(Date.parse(event.expire) > Date.parse(event.issue))) continue; // cancelled before it began
-      const stamp = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(event.product_id || '');
-      alerts.push({
-        event: `${event.ph_name} ${event.sig_name}`,
-        onset: event.issue,
-        ends: event.expire,
-        zones,
-        affectsIndianaCounty: true,
-        issuedAt: stamp
-          ? Date.UTC(+stamp[1], +stamp[2] - 1, +stamp[3], +stamp[4], +stamp[5])
-          : Date.parse(event.issue)
-      });
+      const name = `${event.ph_name} ${event.sig_name}`;
+      if (!classifyAlert(name)) continue;  // only winter products move the forecast
+      const year = (/year=(\d{4})/.exec(event.url || '') || [])[1] || event.issue.slice(0, 4);
+      const etn = String(event.eventid).padStart(4, '0');
+      const office = event.wfo.length === 3 ? `K${event.wfo}` : event.wfo;
+      const key = `${office}_${year}_${event.phenomena}_${event.significance}_${etn}`;
+      if (!wanted.has(key)) wanted.set(key, { office, year, etn, name, event, sources: [] });
+      wanted.get(key).sources.push([ugc, codes]);
     }
   }
-  return alerts;
+
+  const messages = [];
+  let fallbacks = 0;
+  const entries = [...wanted.entries()];
+  await mapLimited(entries, 4, async ([key, w]) => {
+    const recent = Date.parse(w.event.expire) > Date.now() - 7 * 24 * HOUR;
+    const text = await download(path.join('alert-products', `${key}.json`),
+      `${ARCHIVE}/json/vtec_event.py?wfo=${w.office}&year=${w.year}&phenomena=${w.event.phenomena}` +
+      `&significance=${w.event.significance}&etn=${w.etn}`, { fresh: recent });
+    const tag = `${w.event.phenomena}.${w.event.significance}.${w.etn}`;
+    const rows = text ? productRows(JSON.parse(text), tag) : [];
+
+    for (const [ugc, codes] of w.sources) {
+      const own = rows.filter(row => row.zone === ugc);
+      if (own.length === 0) {
+        // No readable history for this zone: replay the final times from first issue
+        fallbacks++;
+        const stamp = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(w.event.product_id || '');
+        const issued = stamp ? Date.UTC(+stamp[1], +stamp[2] - 1, +stamp[3], +stamp[4], +stamp[5]) : Date.parse(w.event.issue);
+        const vtecTime = iso => {
+          const d = new Date(iso);
+          const pad = n => String(n).padStart(2, '0');
+          return `${pad(d.getUTCFullYear() % 100)}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}Z`;
+        };
+        own.push({ sent: issued, zone: ugc, vtec: `/O.NEW.${w.office}.${tag}.${vtecTime(w.event.issue)}-${vtecTime(w.event.expire)}/` });
+      }
+      for (const row of own) {
+        messages.push({
+          key,
+          properties: {
+            id: `${key}:${row.sent}:${ugc}:${row.vtec}`,
+            status: 'Actual',
+            sent: new Date(row.sent).toISOString(),
+            event: w.name,
+            geocode: { UGC: codes },
+            parameters: { VTEC: [row.vtec] }
+          }
+        });
+      }
+    }
+  });
+
+  messages.sort((a, b) => Date.parse(a.properties.sent) - Date.parse(b.properties.sent));
+  return { messages, alerts: wanted.size, fallbacks };
+}
+
+// The alerts as they stood at `atMs`, from the messages issued by then.
+// Each alert is rebuilt from its own messages: tracking numbers start again
+// every January, so across years the same code belongs to different alerts.
+function makeAlertsAt(messages) {
+  const byAlert = new Map();
+  for (const message of messages) {
+    if (!byAlert.has(message.key)) byAlert.set(message.key, []);
+    byAlert.get(message.key).push(message);
+  }
+  const alerts = [...byAlert.values()].map(list => ({
+    messages: list,  // already oldest first
+    firstSent: Date.parse(list[0].properties.sent)
+  }));
+
+  const cache = new Map();
+  return (atMs = Infinity) => {
+    if (!cache.has(atMs)) {
+      const timeline = [];
+      for (const alert of alerts) {
+        if (alert.firstSent > atMs) continue;
+        if (Number.isFinite(atMs) && alert.firstSent < atMs - ALERT_LOOKBACK_MS) continue;
+        const visible = alert.messages.filter(m => Date.parse(m.properties.sent) <= atMs);
+        timeline.push(...buildAlertTimeline(visible, ALERT_CODES));
+      }
+      cache.set(atMs, timeline);
+    }
+    return cache.get(atMs);
+  };
 }
 
 // Airport observations, oldest first: [{ ms, tempF, windMph }]
@@ -198,7 +337,7 @@ async function loadBlend(runMs) {
 
 // --- Replay ----------------------------------------------------------------------
 
-function makeReplay(alerts, observations) {
+function makeReplay(alertsAt, observations) {
   const morningCache = new Map();
 
   // Low temperature and wind chill between 5 and 9 AM Eastern, as observed
@@ -227,13 +366,18 @@ function makeReplay(alerts, observations) {
   // `forecastHour` Eastern the day before with what was available then.
   return async function replay(date, zones, forecastHour) {
     const madeAt = easternToMs(addDays(date, -1), forecastHour);
-    const run = blendRunFor(madeAt);
-    const blend = run === null ? null : await loadBlend(run);
+    let run = blendRunFor(madeAt);
+    let blend = run === null ? null : await loadBlend(run);
+    for (let tries = 0; !blend && run !== null && tries < BLEND_FALLBACKS; tries++) {
+      run = blendRunFor(run + BLEND_LAG_MS - 1);  // the run before
+      blend = run === null ? null : await loadBlend(run);
+    }
 
     const features = buildFeatures({
       targetDate: date,
       grid: blend,
-      alerts: alerts.filter(a => a.issuedAt <= madeAt),
+      alerts: [],
+      alertTimeline: alertsAt(madeAt),
       zones,
       now: new Date(madeAt)
     });
@@ -274,8 +418,14 @@ function scoreLine(label, score) {
 }
 
 async function main() {
-  const [alerts, observations] = await Promise.all([loadAlerts(), loadObservations()]);
-  const replay = makeReplay(alerts, observations);
+  const [alertData, observations] = await Promise.all([loadAlertMessages(), loadObservations()]);
+  const alertsAt = makeAlertsAt(alertData.messages);
+  const replay = makeReplay(alertsAt, observations);
+  // Where each alert ended up: every product, including those issued after any forecast
+  const finalAlerts = alertsAt(Infinity);
+  console.log(`Alerts: ${alertData.alerts} winter alerts for Indiana County since ${ARCHIVE_START}, ` +
+    `${alertData.messages.length} zone notices` +
+    (alertData.fallbacks ? `; ${alertData.fallbacks} zone histories unreadable, replayed with final times` : '') + '.\n');
 
   const zonesFor = Object.fromEntries(INDIANA_COUNTY_SCHOOLS.map(s => [SCHOOL_CODE_TO_NAME[s.code], s.zones]));
   const history = loadHistoricalData().map(r => ({ ...r, school: r.school === 'Homer Center' ? 'Homer-Center' : r.school }));
@@ -376,9 +526,10 @@ async function main() {
     const calls = season.filter(r => r.predictedDisruption);
     const confirmed = calls.filter(r => disrupted(r.date));
     const unconfirmed = calls.filter(r => !disrupted(r.date));
-    // Mornings with an advisory or warning in effect for the bus run, whatever the model made of them
+    // Mornings with an advisory or warning in effect for the bus run as things
+    // turned out, whatever the model made of them the evening before
     const alertMornings = mornings.filter(m =>
-      selectAlerts(alerts, getWindows(m.date), zonesFor.Indiana).some(a => a.timing === 'bus-time' && a.level !== 'watch' && a.kind !== 'squall'));
+      selectAlerts(finalAlerts, getWindows(m.date), zonesFor.Indiana).some(a => a.timing === 'bus-time' && a.level !== 'watch' && a.kind !== 'squall'));
     totals.days += mornings.length;
     totals.calls += calls.length;
     totals.confirmed += confirmed.length;
@@ -389,7 +540,7 @@ async function main() {
       `  [${coverage(season)}]`);
   }
   console.log(`  All: ${totals.days} school days, ${totals.calls} called, ${totals.confirmed} with a recorded disruption.`);
-  console.log(`  Mornings with a winter advisory or warning in effect for the bus run: ${totals.alertMornings}, of which ${totals.alertConfirmed} have a recorded disruption.`);
+  console.log(`  Mornings with a winter advisory or warning in effect for the bus run (as it turned out): ${totals.alertMornings}, of which ${totals.alertConfirmed} have a recorded disruption.`);
   console.log(`  Before ${COMPLETE_LOGGING_SINCE} a call "without" a recorded disruption may be a false alarm,`);
   console.log('  a day off, or a disruption nobody wrote down.');
 }

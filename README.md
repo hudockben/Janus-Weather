@@ -94,6 +94,10 @@ days-off file below is the reliable way to keep a holiday out of the score.
   them: when one is used to make up a snow day, delete that entry.
 - **Tests**: `npm test`
 - **Backtest**: `node scripts/backtest.js` replays the current model against
-  archived NWS alerts, archived NWS snow, ice and temperature forecasts for the
-  county airport, and the recorded school statuses. Run it before and after
-  changing a weight. Its header lists what it cannot tell you.
+  archived NWS alerts (rebuilt as they stood at the forecast hour), archived
+  NWS snow, ice and temperature forecasts for the county airport, and the
+  recorded school statuses. Run it before and after changing a weight. It
+  cannot check the two weights for snow or for freezing rain or sleet falling
+  at bus time (the archive has no forecast of what is falling), nor a weight
+  for amounts no archived morning reached. Its header lists what else it
+  cannot tell you.
