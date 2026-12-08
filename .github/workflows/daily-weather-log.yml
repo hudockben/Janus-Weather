@@ -4,8 +4,9 @@ on:
   # Every three hours, every day.
   #
   # GitHub starts scheduled jobs late, and by a varying amount: the old single
-  # 7:30 AM run started one to three hours late from February to August 2026,
-  # and between 12:30 and 7 PM Eastern from September on. The logger no longer
+  # 7:30 AM run started between 8:30 AM and 2:30 PM Eastern from March to July
+  # 2026, between 12:30 and 5:30 PM in September and October, and as late as
+  # 10 PM in November and December. The logger no longer
   # depends on when it runs, and repeating it is harmless: a day's record is
   # only revised when there is news, and the forecast for the next school day
   # is only rewritten when it changes. Several runs a day means one lands in

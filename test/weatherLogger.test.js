@@ -642,6 +642,31 @@ test('one district closing on a mild morning is a local problem, not a missed fo
   assert.equal(second.state.predictions.filter(e => e.date === TUESDAY && e.correct === false).length, 2);
 });
 
+test('a record for today left by the old logger is replaced by a good reading, never downgraded', async () => {
+  // The old logger read SchoolCast without checking its date and filed an
+  // evening read under the next day. Such a row can reach the log in a merge.
+  const oldRow = (school, status) => ({ school, date: TUESDAY, status, temperature: 41, snowfall: 0, type: 'normal', feelsLike: 41 });
+  const schools = ['Indiana', 'Homer-Center', 'Marion Center', 'Penns Manor', 'Purchase Line', 'United'];
+  const store = memoryStore(schools.map(school => oldRow(school, school === 'United' ? 'closed' : 'open')));
+
+  // 7:17 AM: two-hour delays posted for Tuesday
+  const result = await run(store, '2030-01-15T12:17:00Z', allSchools(posted('2-hour delay', TUESDAY)));
+  const tuesday = school => store.state.history.filter(r => r.school === school && r.date === TUESDAY);
+
+  // One record per district: the five open rows were replaced by v2 records of the delay
+  for (const school of schools) assert.equal(tuesday(school).length, 1, school);
+  for (const school of schools.filter(name => name !== 'United')) {
+    const [record] = tuesday(school);
+    assert.equal(record.status, 'delay');
+    assert.equal(record.v, 2);
+    assert.equal(record.temperature, 21); // this morning's reading, not the old row's 41 F
+  }
+  assert.equal(result.updated.filter(u => /replaced the old logger's record/.test(u.changes[0])).length, 5);
+
+  // United's old row said closed: a delay reading does not overwrite it
+  assert.deepEqual(tuesday('United')[0], oldRow('United', 'closed'));
+});
+
 // ---------- forecasts are not replaced by guesses made without data ----------
 
 test('with the alert feed down, the forecast on file is left alone', async () => {

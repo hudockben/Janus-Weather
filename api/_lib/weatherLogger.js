@@ -491,18 +491,26 @@ async function logWeatherData(options = {}) {
     // disruptive.
     const day = INDIANA_COUNTY_SCHOOLS.map(school => {
       const schoolName = SCHOOL_CODE_TO_NAME[school.code];
-      const existing = findRecord(historicalData, schoolName, today);
+      const onRecord = findRecord(historicalData, schoolName, today);
       const noSchool = getNonSchoolReason(today, schoolName);
       const reading = noSchool
         ? { skip: `Not a school day: ${noSchool}` }
         : readTodayStatus(schoolStatuses[school.code], today, eastern.hour);
+
+      // A record for today left by the old logger (it has no `v`) did not
+      // check the page's date and may be the previous evening's read filed
+      // under the wrong day. A good reading now replaces it, unless it would
+      // turn a recorded delay or closure into an open day.
+      const stale = onRecord && onRecord.v !== 2 && reading.status &&
+        SEVERITY[reading.status] >= (SEVERITY[onRecord.status] ?? 0) ? onRecord : null;
+      const existing = stale ? null : onRecord;
 
       let status = existing ? existing.status : reading.status ?? null;
       const revisable = existing && existing.v === 2;
       if (revisable && reading.status && SEVERITY[reading.status] > (SEVERITY[existing.status] ?? 0)) {
         status = reading.status;
       }
-      return { school, schoolName, existing, revisable, noSchool, reading, status };
+      return { school, schoolName, existing, stale, revisable, noSchool, reading, status };
     });
 
     // What the districts did taken together, and every winter alert for the
@@ -670,6 +678,10 @@ async function logWeatherData(options = {}) {
       if (cause) record.cause = cause;
       if (weather.alerts.length > 0) record.alerts = weather.alerts;
 
+      if (d.stale) {
+        historicalData.splice(historicalData.indexOf(d.stale), 1);
+        results.updated.push({ school: schoolName, changes: [`replaced the old logger's record for today (${d.stale.status})`] });
+      }
       historicalData.push(record);
       historyChanged = true;
       results.logged.push(record);
