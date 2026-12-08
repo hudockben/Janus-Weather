@@ -11654,5 +11654,59 @@
     "predictedDisruption": false,
     "actualStatus": null,
     "correct": null
+  },
+  {
+    "date": "2026-12-09",
+    "school": "Indiana",
+    "delayProbability": 22,
+    "closureProbability": 28,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-09",
+    "school": "Homer-Center",
+    "delayProbability": 22,
+    "closureProbability": 28,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-09",
+    "school": "Marion Center",
+    "delayProbability": 22,
+    "closureProbability": 28,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-09",
+    "school": "Penns Manor",
+    "delayProbability": 22,
+    "closureProbability": 28,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-09",
+    "school": "Purchase Line",
+    "delayProbability": 22,
+    "closureProbability": 28,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-09",
+    "school": "United",
+    "delayProbability": 22,
+    "closureProbability": 28,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
   }
 ]
