@@ -3,6 +3,7 @@
 // using the same inputs and scoring as the main school prediction.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { calculateWindChill } = require('./noaa');
 const { predictAllDistricts, summarizeCounty, scoreDisruption, INDIANA_COUNTY_SCHOOLS, PREDICT_DISRUPTION_AT } = require('./schoolDelay');
@@ -12,7 +13,14 @@ const { getForecastOnFile, SCHOOL_CODE_TO_NAME } = require('./weatherLogger');
 const { easternParts, addDays, weekdayName } = require('./easternTime');
 const { getNonSchoolReason } = require('./schoolCalendar');
 
-const WEEKLY_FORECAST_PATH = path.join(__dirname, 'weeklyForecast.json');
+// The last forecast made. It is kept in the temporary folder because on Vercel
+// the deployed code's own folder is read-only: a copy kept beside this file
+// could never be written there, so there was never a copy to serve or to fall
+// back on. A copy in /tmp lasts as long as the function instance does.
+const WEEKLY_FORECAST_PATH = path.join(os.tmpdir(), 'janus-weekly-forecast.json');
+
+// A copy this new is served as it is
+const FRESH_FOR_MS = 2 * 60 * 60 * 1000;
 
 // Parse wind speed string like "10 to 15 mph" or "10 mph" to a number
 function parseWindSpeed(windSpeedStr) {
@@ -67,14 +75,21 @@ function placeholderDay(day, date, message, status = 'unknown') {
 }
 
 // Generate the weekly forecast with school predictions
-//   deadlineMs  how long to wait for each NWS source (this runs inside a page
-//               request, which the host stops at about ten seconds)
-async function generateWeeklyForecast({ now = new Date(), deadlineMs = 7000 } = {}) {
-  const inputs = await fetchForecastInputs({ deadlineMs });
+//   deadlineMs   how long to wait for each NWS source (this runs inside a page
+//                request, which the host stops at about ten seconds)
+//   fetchInputs  where the NWS data comes from (tests stage an outage here)
+async function generateWeeklyForecast({ now = new Date(), deadlineMs = 7000, fetchInputs = fetchForecastInputs } = {}) {
+  const inputs = await fetchInputs({ deadlineMs });
   const periods = inputs.forecast?.periods || [];
 
   if (periods.length === 0 && !Object.values(inputs.grids).some(Boolean)) {
-    throw new Error('Could not fetch NOAA forecast data');
+    // Say which requests failed and how. Seen from outside, an NWS outage, an
+    // address NWS refuses and a broken lookup all look alike.
+    const failed = (inputs.errors || []).map(error => `${error.type}: ${error.message}`).join('; ');
+    const error = new Error(`Could not fetch NOAA forecast data${failed ? ` (${failed})` : ''}`);
+    error.status = 503;
+    error.sources = inputs.errors || [];
+    throw error;
   }
 
   const today = easternParts(now).dateStr;
@@ -195,14 +210,15 @@ async function generateWeeklyForecast({ now = new Date(), deadlineMs = 7000 } = 
   };
 }
 
-// Save weekly forecast to JSON file
-async function saveWeeklyForecast() {
-  const data = await generateWeeklyForecast();
+// Generate the weekly forecast and keep a copy. Options are those of
+// generateWeeklyForecast.
+async function saveWeeklyForecast(options = {}) {
+  const data = await generateWeeklyForecast(options);
   try {
     fs.writeFileSync(WEEKLY_FORECAST_PATH, JSON.stringify(data, null, 2));
   } catch (error) {
-    // Read-only file systems (serverless hosts) can't cache; the fresh
-    // forecast is still good to serve.
+    // Without a copy the fresh forecast is still good to serve
+    console.error('Weekly forecast could not be kept:', error.message);
   }
   return data;
 }
@@ -217,10 +233,39 @@ function loadWeeklyForecast() {
   }
 }
 
+// The weekly forecast to answer with:
+//  - the copy made in the last two hours, if it is for this school week
+//    (unless `refresh`);
+//  - otherwise a new forecast, which is kept for the next request;
+//  - if that fails, the last copy made for this school week, marked stale.
+//    Last week's forecast says nothing about this week, so without a copy for
+//    this week the error stands (it lists every NWS request that failed).
+// Other options are those of generateWeeklyForecast.
+async function getWeeklyForecast({ refresh = false, now = new Date(), ...options } = {}) {
+  const cached = loadWeeklyForecast();
+  const copy = cached?.generatedAt && cached.weekOf === getWeekStartDate(now) ? cached : null;
+  const age = copy ? new Date(now).getTime() - Date.parse(copy.generatedAt) : NaN;
+
+  if (copy && !refresh && age >= 0 && age < FRESH_FOR_MS) return copy;
+
+  try {
+    return await saveWeeklyForecast({ now, ...options });
+  } catch (error) {
+    if (!copy) throw error;
+    console.error(`Weekly forecast: serving the copy made at ${copy.generatedAt}:`, error.message);
+    return {
+      ...copy,
+      _stale: true,
+      _error: `Using cached data due to fetch error: ${error.message}`
+    };
+  }
+}
+
 module.exports = {
   generateWeeklyForecast,
   saveWeeklyForecast,
   loadWeeklyForecast,
+  getWeeklyForecast,
   getWeekStartDate,
   matchPeriodsToDate,
   WEEKLY_FORECAST_PATH

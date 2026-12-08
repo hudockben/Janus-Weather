@@ -371,3 +371,93 @@ test('with history, alerts come back with a timeline built from both feeds', asy
     assert.equal(requested.length, 1);
   });
 });
+
+// Answer the NWS API with a function: `answer(url)` returns what fetch()
+// would (a response, or a thrown error).
+async function withFetch(answer, run) {
+  const realFetch = global.fetch;
+  global.fetch = async url => answer(String(url));
+  try {
+    return await run();
+  } finally {
+    global.fetch = realFetch;
+  }
+}
+
+const json = body => ({ ok: true, status: 200, statusText: 'OK', json: async () => body });
+const pointFor = cell => json({ properties: { forecastGridData: `https://api.weather.gov/gridpoints/PBZ/${cell}` } });
+
+test('a failed request says what went wrong, and which request it was', async () => {
+  // From outside, an NWS outage, a refused address and a network fault all
+  // look alike; the message has to tell them apart
+  const failures = {
+    '1,1': () => ({
+      ok: false, status: 403, statusText: 'Forbidden',
+      text: async () => '<HTML><HEAD><TITLE>Access Denied</TITLE></HEAD><BODY>You don\'t have permission to access this server. Reference #18.5c3d2017</BODY></HTML>'
+    }),
+    '2,2': () => ({
+      ok: false, status: 500, statusText: 'Internal Server Error',
+      text: async () => JSON.stringify({ title: 'Unexpected Problem', detail: 'An unexpected problem has occurred.', status: 500 })
+    }),
+    '3,3': () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.weather.gov'), { code: 'ENOTFOUND' }) });
+    },
+    '4,4': () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    },
+    // Neither of the server's addresses answered (IPv4, then IPv6)
+    '5,5': () => {
+      const tried = Object.assign(new AggregateError([
+        new Error('connect ETIMEDOUT 23.0.0.1:443'),
+        new Error('connect ENETUNREACH 2600:1408::1:443')
+      ], ''), { code: 'ETIMEDOUT' });
+      throw new TypeError('fetch failed', { cause: tried });
+    }
+  };
+
+  await withFetch(url => {
+    const point = /\/points\/40\.(\d)111,-79\.\d111$/.exec(url);
+    if (point) return pointFor(`${point[1]},${point[1]}`);
+    const cell = /\/gridpoints\/PBZ\/(\d,\d)$/.exec(url);
+    return failures[cell[1]]();
+  }, async () => {
+    const results = await Promise.allSettled([1, 2, 3, 4, 5].map(n => getGridForecast({ lat: Number(`40.${n}111`), lon: Number(`-79.${n}111`) })));
+    const messages = results.map(result => result.reason?.message);
+    assert.deepEqual(messages, [
+      'HTTP 403 Forbidden: Access Denied You don\'t have permission to access this server. Reference #18.5c3d2017 (/gridpoints/PBZ/1,1, 2 tries)',
+      'HTTP 500 Internal Server Error: An unexpected problem has occurred. (/gridpoints/PBZ/2,2, 2 tries)',
+      'fetch failed: getaddrinfo ENOTFOUND api.weather.gov (/gridpoints/PBZ/3,3, 2 tries)',
+      'no answer within 8000 ms (/gridpoints/PBZ/4,4, 2 tries)',
+      'fetch failed: connect ETIMEDOUT 23.0.0.1:443; connect ENETUNREACH 2600:1408::1:443 (/gridpoints/PBZ/5,5, 2 tries)'
+    ]);
+    assert.equal(results[0].reason.status, 403);
+    assert.equal(results[2].reason.status, undefined);
+  });
+});
+
+test('a point is looked up once for requests that start together, and a failed lookup is not kept', async () => {
+  let lookups = 0;
+  let pointAnswer = pointFor('7,7');
+  await withFetch(url => {
+    if (url.includes('/points/')) {
+      lookups++;
+      return pointAnswer;
+    }
+    return json({ properties: { updateTime: '2030-01-14T20:00:00+00:00' } });
+  }, async () => {
+    const point = { lat: 40.7777, lon: -79.7777 };
+    await Promise.all([getGridForecast(point), getGridForecast(point), getGridForecast(point)]);
+    assert.equal(lookups, 1);
+    await getGridForecast(point);
+    assert.equal(lookups, 1);
+
+    // An answer without the point's details is not kept for the next call
+    const other = { lat: 40.8888, lon: -79.8888 };
+    pointAnswer = json({});
+    await assert.rejects(getGridForecast(other), /NWS answered \/points\/40\.8888,-79\.8888 without the point's grid details/);
+    pointAnswer = pointFor('8,8');
+    const { updated } = await getGridForecast(other);
+    assert.equal(updated, '2030-01-14T20:00:00+00:00');
+    assert.equal(lookups, 3);
+  });
+});

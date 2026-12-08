@@ -31,38 +31,95 @@ const METERS_PER_MILE = 1609.344;
 const ALERT_HISTORY_MS = 72 * 60 * 60 * 1000;
 const ALERT_HISTORY_TIMEOUT_MS = 5000;
 
+// What an error response said, in a line: NWS answers with a JSON "problem"
+// ({ title, detail }), a blocking or failing edge server with an HTML page
+// ("Access Denied ... Reference #...").
+async function describeErrorBody(response) {
+  let text;
+  try {
+    text = typeof response.text === 'function' ? await response.text() : '';
+  } catch {
+    return '';
+  }
+  try {
+    const problem = JSON.parse(text);
+    const said = problem?.detail || problem?.title;
+    if (said) return String(said).slice(0, 160);
+  } catch {
+    // Not JSON
+  }
+  return String(text).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
+// Why a request failed, for logs and error responses. fetch() itself only says
+// "fetch failed"; the network error behind it is in `cause` (an AggregateError
+// with one error per address tried when no address could be reached).
+function describeFailure(error, timeoutMs) {
+  if (error?.name === 'TimeoutError') return `no answer within ${timeoutMs} ms`;
+  const cause = error?.cause;
+  if (!cause) return String(error?.message);
+  const why = [cause.message, ...(cause.errors || []).map(e => e?.message)].filter(Boolean).join('; ');
+  const code = cause.code && !why.includes(cause.code) ? cause.code : '';
+  const detail = [code, why].filter(Boolean).join(' ');
+  return detail ? `${error.message}: ${detail}` : String(error.message);
+}
+
 async function fetchWithRetry(url, retries = 3, timeoutMs = REQUEST_TIMEOUT_MS) {
   for (let i = 0; i < retries; i++) {
     try {
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': USER_AGENT,
-          'Accept': 'application/geo+json'
-        },
-        signal: AbortSignal.timeout(timeoutMs)
-      });
+      let response;
+      try {
+        response = await fetch(url, {
+          headers: {
+            'User-Agent': USER_AGENT,
+            'Accept': 'application/geo+json'
+          },
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+      } catch (error) {
+        throw new Error(describeFailure(error, timeoutMs));
+      }
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        const said = await describeErrorBody(response);
+        const error = new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim() + (said ? `: ${said}` : ''));
+        error.status = response.status;
+        throw error;
       }
 
       return await response.json();
     } catch (error) {
-      if (i === retries - 1) throw error;
+      if (i === retries - 1) {
+        // Say which request it was: one forecast needs several
+        const tries = retries > 1 ? `, ${retries} tries` : '';
+        const failure = new Error(`${error.message} (${String(url).replace(BASE_URL, '')}${tries})`);
+        if (error.status) failure.status = error.status;
+        throw failure;
+      }
       await new Promise(r => setTimeout(r, 1000 * (i + 1)));
     }
   }
 }
 
 // Grid point metadata never changes for a coordinate, so look it up once per
-// process instead of once per forecast call.
+// process instead of once per forecast call. Lookups that start together share
+// one request (a forecast asks for the county seat's point four times at
+// once), and a lookup that fails is not kept: the next call asks again.
 const gridPointCache = new Map();
 
-async function getGridPoint(lat, lon) {
+function getGridPoint(lat, lon) {
   const key = `${lat},${lon}`;
   if (!gridPointCache.has(key)) {
-    const data = await fetchWithRetry(`${BASE_URL}/points/${lat},${lon}`);
-    gridPointCache.set(key, data.properties);
+    const lookup = fetchWithRetry(`${BASE_URL}/points/${lat},${lon}`).then(data => {
+      if (!data?.properties || typeof data.properties !== 'object') {
+        throw new Error(`NWS answered /points/${key} without the point's grid details`);
+      }
+      return data.properties;
+    });
+    gridPointCache.set(key, lookup);
+    lookup.catch(() => {
+      if (gridPointCache.get(key) === lookup) gridPointCache.delete(key);
+    });
   }
   return gridPointCache.get(key);
 }
