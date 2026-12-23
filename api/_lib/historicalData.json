@@ -4201,5 +4201,59 @@
     "snowfall": 0,
     "type": "normal",
     "feelsLike": 54
+  },
+  {
+    "school": "Indiana",
+    "date": "2026-12-23",
+    "status": "open",
+    "temperature": 57,
+    "snowfall": 0,
+    "type": "snow",
+    "feelsLike": 57
+  },
+  {
+    "school": "Homer-Center",
+    "date": "2026-12-23",
+    "status": "open",
+    "temperature": 57,
+    "snowfall": 0,
+    "type": "snow",
+    "feelsLike": 57
+  },
+  {
+    "school": "Marion Center",
+    "date": "2026-12-23",
+    "status": "open",
+    "temperature": 57,
+    "snowfall": 0,
+    "type": "snow",
+    "feelsLike": 57
+  },
+  {
+    "school": "Penns Manor",
+    "date": "2026-12-23",
+    "status": "open",
+    "temperature": 57,
+    "snowfall": 0,
+    "type": "snow",
+    "feelsLike": 57
+  },
+  {
+    "school": "Purchase Line",
+    "date": "2026-12-23",
+    "status": "open",
+    "temperature": 57,
+    "snowfall": 0,
+    "type": "snow",
+    "feelsLike": 57
+  },
+  {
+    "school": "United",
+    "date": "2026-12-23",
+    "status": "open",
+    "temperature": 57,
+    "snowfall": 0,
+    "type": "snow",
+    "feelsLike": 57
   }
 ]

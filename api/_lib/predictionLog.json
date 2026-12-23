@@ -12147,8 +12147,8 @@
     "delayProbability": 0,
     "closureProbability": 0,
     "predictedDisruption": false,
-    "actualStatus": null,
-    "correct": null
+    "actualStatus": "open",
+    "correct": true
   },
   {
     "date": "2026-12-23",
@@ -12156,8 +12156,8 @@
     "delayProbability": 0,
     "closureProbability": 0,
     "predictedDisruption": false,
-    "actualStatus": null,
-    "correct": null
+    "actualStatus": "open",
+    "correct": true
   },
   {
     "date": "2026-12-23",
@@ -12165,8 +12165,8 @@
     "delayProbability": 0,
     "closureProbability": 0,
     "predictedDisruption": false,
-    "actualStatus": null,
-    "correct": null
+    "actualStatus": "open",
+    "correct": true
   },
   {
     "date": "2026-12-23",
@@ -12174,8 +12174,8 @@
     "delayProbability": 0,
     "closureProbability": 0,
     "predictedDisruption": false,
-    "actualStatus": null,
-    "correct": null
+    "actualStatus": "open",
+    "correct": true
   },
   {
     "date": "2026-12-23",
@@ -12183,14 +12183,68 @@
     "delayProbability": 0,
     "closureProbability": 0,
     "predictedDisruption": false,
-    "actualStatus": null,
-    "correct": null
+    "actualStatus": "open",
+    "correct": true
   },
   {
     "date": "2026-12-23",
     "school": "United",
     "delayProbability": 0,
     "closureProbability": 0,
+    "predictedDisruption": false,
+    "actualStatus": "open",
+    "correct": true
+  },
+  {
+    "date": "2026-12-24",
+    "school": "Indiana",
+    "delayProbability": 4,
+    "closureProbability": 1,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-24",
+    "school": "Homer-Center",
+    "delayProbability": 4,
+    "closureProbability": 1,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-24",
+    "school": "Marion Center",
+    "delayProbability": 4,
+    "closureProbability": 1,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-24",
+    "school": "Penns Manor",
+    "delayProbability": 4,
+    "closureProbability": 1,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-24",
+    "school": "Purchase Line",
+    "delayProbability": 4,
+    "closureProbability": 9,
+    "predictedDisruption": false,
+    "actualStatus": null,
+    "correct": null
+  },
+  {
+    "date": "2026-12-24",
+    "school": "United",
+    "delayProbability": 4,
+    "closureProbability": 1,
     "predictedDisruption": false,
     "actualStatus": null,
     "correct": null
